@@ -10,23 +10,29 @@ const GRID_SIZE = 20;
 let snapEnabled = true;
 let currentTool = 'pen'; // 'pen' | 'select' | 'pan'
 
-// Struktur data path aktif: array of { x, y, cp1x, cp1y, cp2x, cp2y }
+// Pen Tool state
 let anchors = [];
 let activePathEl = null;
 let isDraggingHandle = false;
 let dragIndex = -1;
+let anchorOrigin = null;
+let hasDraggedHandleEnough = false;
 
-// Seleksi & geser objek
-let selectedPathEl = null;
+// Multi-seleksi & geser objek
+let selectedPaths = [];
 let isDraggingObject = false;
 let moveStartSvg = { x: 0, y: 0 };
-let moveOrigData = null;
+let moveOrigItems = [];
 let hasMovedObject = false;
 
-// Pan & Zoom state
+// Pan & Pinch-to-Zoom state
 let viewBox = { x: 0, y: 0, w: 800, h: 600 };
+const activePointers = new Map();
 let isPanning = false;
 let panStart = { x: 0, y: 0 };
+let pinchStartDist = 0;
+let pinchStartViewBox = null;
+let pinchStartMidClient = null;
 
 // Undo / Redo history
 let historyStack = [];
@@ -52,7 +58,7 @@ function restoreFromSnapshot(snapshot) {
   drawingLayer.innerHTML = snapshot;
   activePathEl = null;
   anchors = [];
-  selectedPathEl = null;
+  selectedPaths = [];
   renderOverlay();
   updateHistoryButtons();
 }
@@ -75,18 +81,30 @@ function updateViewBox() {
   svg.setAttribute('viewBox', `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`);
 }
 
-function zoomBy(factor) {
-  const centerX = viewBox.x + viewBox.w / 2;
-  const centerY = viewBox.y + viewBox.h / 2;
-  const newW = Math.max(100, Math.min(4000, viewBox.w * factor));
-  const newH = Math.max(75, Math.min(3000, viewBox.h * factor));
-  viewBox.x = centerX - newW / 2;
-  viewBox.y = centerY - newH / 2;
+function zoomAtPoint(factor, clientX, clientY) {
+  const rect = svg.getBoundingClientRect();
+  const normX = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  const normY = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+
+  const anchorSvgX = viewBox.x + normX * viewBox.w;
+  const anchorSvgY = viewBox.y + normY * viewBox.h;
+
+  const newW = Math.max(120, Math.min(4000, viewBox.w * factor));
+  const newH = Math.max(90, Math.min(3000, viewBox.h * factor));
+
+  viewBox.x = anchorSvgX - normX * newW;
+  viewBox.y = anchorSvgY - normY * newH;
   viewBox.w = newW;
   viewBox.h = newH;
+
   updateViewBox();
   const zoomPercent = Math.round((800 / viewBox.w) * 100);
   statusEl.textContent = `Zoom: ${zoomPercent}%`;
+}
+
+function zoomBy(factor) {
+  const rect = svg.getBoundingClientRect();
+  zoomAtPoint(factor, rect.left + rect.width / 2, rect.top + rect.height / 2);
 }
 
 function snap(val) {
@@ -104,9 +122,13 @@ function clientToSvg(clientX, clientY) {
   };
 }
 
+function formatNum(n) {
+  return Number(n.toFixed(2));
+}
+
 function buildSvgPathData(pts, closed = false) {
   if (pts.length === 0) return '';
-  let d = `M ${pts[0].x} ${pts[0].y}`;
+  let d = `M ${formatNum(pts[0].x)} ${formatNum(pts[0].y)}`;
   for (let i = 1; i < pts.length; i++) {
     const prev = pts[i - 1];
     const curr = pts[i];
@@ -114,7 +136,7 @@ function buildSvgPathData(pts, closed = false) {
     const c1y = prev.cp2y ?? prev.y;
     const c2x = curr.cp1x ?? curr.x;
     const c2y = curr.cp1y ?? curr.y;
-    d += ` C ${c1x} ${c1y}, ${c2x} ${c2y}, ${curr.x} ${curr.y}`;
+    d += ` C ${formatNum(c1x)} ${formatNum(c1y)}, ${formatNum(c2x)} ${formatNum(c2y)}, ${formatNum(curr.x)} ${formatNum(curr.y)}`;
   }
   if (closed && pts.length > 2) {
     const last = pts[pts.length - 1];
@@ -123,20 +145,43 @@ function buildSvgPathData(pts, closed = false) {
     const c1y = last.cp2y ?? last.y;
     const c2x = first.cp1x ?? first.x;
     const c2y = first.cp1y ?? first.y;
-    d += ` C ${c1x} ${c1y}, ${c2x} ${c2y}, ${first.x} ${first.y} Z`;
+    d += ` C ${formatNum(c1x)} ${formatNum(c1y)}, ${formatNum(c2x)} ${formatNum(c2y)}, ${formatNum(first.x)} ${formatNum(first.y)} Z`;
   }
   return d;
 }
 
+// Menggeser setiap pasangan koordinat (x, y) pada path SVG tanpa merusak koma pemisah segmen
 function translatePathData(d, dx, dy) {
   if (!d) return d;
-  return d.replace(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)|(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g, (match, x1, y1, x2, y2) => {
-    const px = Number(x1 ?? x2);
-    const py = Number(y1 ?? y2);
-    const nx = Number((px + dx).toFixed(2));
-    const ny = Number((py + dy).toFixed(2));
-    return `${nx} ${ny}`;
+  return d.replace(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)|(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g, (match, a1, b1, a2, b2) => {
+    const hasComma = a1 !== undefined;
+    const px = Number(hasComma ? a1 : a2);
+    const py = Number(hasComma ? b1 : b2);
+    const nx = formatNum(px + dx);
+    const ny = formatNum(py + dy);
+    return hasComma ? `${nx},${ny}` : `${nx} ${ny}`;
   });
+}
+
+function setSelection(paths) {
+  selectedPaths = Array.from(new Set(paths)).filter((el) => el && el.isConnected);
+  renderOverlay();
+}
+
+function getSelectedPaths() {
+  selectedPaths = selectedPaths.filter((el) => el && el.isConnected);
+  return selectedPaths;
+}
+
+function toggleSelectPath(targetPath) {
+  const idx = selectedPaths.indexOf(targetPath);
+  if (idx >= 0) {
+    selectedPaths.splice(idx, 1);
+  } else {
+    selectedPaths.push(targetPath);
+  }
+  renderOverlay();
+  statusEl.textContent = `${selectedPaths.length} objek terpilih.`;
 }
 
 function closeActivePath() {
@@ -148,33 +193,34 @@ function closeActivePath() {
   const finishedEl = activePathEl;
   activePathEl = null;
   anchors = [];
-  selectedPathEl = finishedEl;
+  selectedPaths = [finishedEl];
   renderOverlay();
   recordHistory();
   statusEl.textContent = 'Path berhasil ditutup.';
 }
 
-function renderSelectionBox() {
-  if (!selectedPathEl || !selectedPathEl.isConnected) return;
-  const bbox = selectedPathEl.getBBox();
-  if (!bbox || (bbox.width === 0 && bbox.height === 0)) return;
+function renderSelectionBoxes() {
+  getSelectedPaths().forEach((el) => {
+    const bbox = el.getBBox();
+    if (!bbox || (bbox.width === 0 && bbox.height === 0)) return;
 
-  const box = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-  box.setAttribute('x', bbox.x - 4);
-  box.setAttribute('y', bbox.y - 4);
-  box.setAttribute('width', bbox.width + 8);
-  box.setAttribute('height', bbox.height + 8);
-  box.setAttribute('fill', 'none');
-  box.setAttribute('stroke', '#f59e0b');
-  box.setAttribute('stroke-width', '1.5');
-  box.setAttribute('stroke-dasharray', '5 3');
-  overlayLayer.appendChild(box);
+    const box = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    box.setAttribute('x', bbox.x - 4);
+    box.setAttribute('y', bbox.y - 4);
+    box.setAttribute('width', bbox.width + 8);
+    box.setAttribute('height', bbox.height + 8);
+    box.setAttribute('fill', 'none');
+    box.setAttribute('stroke', '#f59e0b');
+    box.setAttribute('stroke-width', '1.5');
+    box.setAttribute('stroke-dasharray', '5 3');
+    overlayLayer.appendChild(box);
+  });
 }
 
 function renderOverlay() {
   overlayLayer.innerHTML = '';
 
-  renderSelectionBox();
+  renderSelectionBoxes();
 
   anchors.forEach((pt, idx) => {
     if (pt.cp2x !== undefined && pt.cp2y !== undefined) {
@@ -215,11 +261,38 @@ function startNewPathIfNeeded() {
     activePathEl.setAttribute('stroke-width', '2');
     drawingLayer.appendChild(activePathEl);
     anchors = [];
-    selectedPathEl = null;
+    selectedPaths = [];
   }
 }
 
+function getTwoPointers() {
+  const pts = Array.from(activePointers.values());
+  return pts.length >= 2 ? [pts[0], pts[1]] : null;
+}
+
+function distanceBetween(a, b) {
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+function midpointBetween(a, b) {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
 svg.addEventListener('pointerdown', (e) => {
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  const twoPts = getTwoPointers();
+  if (twoPts) {
+    // Batalkan drag single-pointer saat gestur dua jari dimulai
+    isDraggingHandle = false;
+    isDraggingObject = false;
+    isPanning = false;
+    pinchStartDist = Math.max(10, distanceBetween(twoPts[0], twoPts[1]));
+    pinchStartMidClient = midpointBetween(twoPts[0], twoPts[1]);
+    pinchStartViewBox = { ...viewBox };
+    return;
+  }
+
   const pt = clientToSvg(e.clientX, e.clientY);
 
   if (currentTool === 'pan') {
@@ -231,17 +304,23 @@ svg.addEventListener('pointerdown', (e) => {
   if (currentTool === 'select') {
     const targetPath = e.target.closest('#drawing-layer path');
     if (targetPath) {
-      selectedPathEl = targetPath;
+      if (!selectedPaths.includes(targetPath)) {
+        toggleSelectPath(targetPath);
+      } else if (e.shiftKey || e.ctrlKey || e.metaKey) {
+        toggleSelectPath(targetPath);
+      }
       isDraggingObject = true;
       hasMovedObject = false;
       moveStartSvg = pt;
-      moveOrigData = targetPath.getAttribute('d');
-      renderOverlay();
-      statusEl.textContent = 'Objek terpilih. Geser untuk memindahkan.';
+      moveOrigItems = getSelectedPaths().map((el) => ({
+        el,
+        d: el.getAttribute('d')
+      }));
+      statusEl.textContent = `${selectedPaths.length} objek terpilih. Geser untuk memindahkan.`;
     } else {
-      selectedPathEl = null;
+      selectedPaths = [];
       renderOverlay();
-      statusEl.textContent = 'Tidak ada objek yang dipilih.';
+      statusEl.textContent = 'Seleksi dilepas.';
     }
     return;
   }
@@ -262,6 +341,8 @@ svg.addEventListener('pointerdown', (e) => {
 
     anchors.push({ x: sx, y: sy });
     dragIndex = anchors.length - 1;
+    anchorOrigin = { x: sx, y: sy };
+    hasDraggedHandleEnough = false;
     isDraggingHandle = true;
     activePathEl.setAttribute('d', buildSvgPathData(anchors, false));
     renderOverlay();
@@ -269,6 +350,36 @@ svg.addEventListener('pointerdown', (e) => {
 });
 
 svg.addEventListener('pointermove', (e) => {
+  if (!activePointers.has(e.pointerId)) return;
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  const twoPts = getTwoPointers();
+  if (twoPts && pinchStartViewBox && pinchStartMidClient) {
+    const currDist = Math.max(10, distanceBetween(twoPts[0], twoPts[1]));
+    const currMid = midpointBetween(twoPts[0], twoPts[1]);
+    const scale = pinchStartDist / currDist;
+
+    const newW = Math.max(120, Math.min(4000, pinchStartViewBox.w * scale));
+    const newH = Math.max(90, Math.min(3000, pinchStartViewBox.h * scale));
+
+    const rect = svg.getBoundingClientRect();
+    const panDx = ((currMid.x - pinchStartMidClient.x) / rect.width) * newW;
+    const panDy = ((currMid.y - pinchStartMidClient.y) / rect.height) * newH;
+
+    const centerOffsetX = (pinchStartViewBox.w - newW) / 2;
+    const centerOffsetY = (pinchStartViewBox.h - newH) / 2;
+
+    viewBox.x = pinchStartViewBox.x + centerOffsetX - panDx;
+    viewBox.y = pinchStartViewBox.y + centerOffsetY - panDy;
+    viewBox.w = newW;
+    viewBox.h = newH;
+
+    updateViewBox();
+    const zoomPercent = Math.round((800 / viewBox.w) * 100);
+    statusEl.textContent = `Zoom: ${zoomPercent}%`;
+    return;
+  }
+
   if (isPanning) {
     const rect = svg.getBoundingClientRect();
     const dx = ((e.clientX - panStart.x) / rect.width) * viewBox.w;
@@ -280,7 +391,7 @@ svg.addEventListener('pointermove', (e) => {
     return;
   }
 
-  if (currentTool === 'select' && isDraggingObject && selectedPathEl && moveOrigData) {
+  if (currentTool === 'select' && isDraggingObject && moveOrigItems.length > 0) {
     const pt = clientToSvg(e.clientX, e.clientY);
     let dx = pt.x - moveStartSvg.x;
     let dy = pt.y - moveStartSvg.y;
@@ -290,31 +401,51 @@ svg.addEventListener('pointermove', (e) => {
     }
     if (dx !== 0 || dy !== 0) {
       hasMovedObject = true;
-      selectedPathEl.setAttribute('d', translatePathData(moveOrigData, dx, dy));
+      moveOrigItems.forEach(({ el, d }) => {
+        el.setAttribute('d', translatePathData(d, dx, dy));
+      });
       renderOverlay();
     }
     return;
   }
 
-  if (currentTool === 'pen' && isDraggingHandle && dragIndex >= 0) {
+  if (currentTool === 'pen' && isDraggingHandle && dragIndex >= 0 && anchorOrigin) {
     const pt = clientToSvg(e.clientX, e.clientY);
-    const anchor = anchors[dragIndex];
-    const hx = snap(pt.x);
-    const hy = snap(pt.y);
+    const dragDist = Math.hypot(pt.x - anchorOrigin.x, pt.y - anchorOrigin.y);
+    if (dragDist > 5) {
+      hasDraggedHandleEnough = true;
+    }
 
-    anchor.cp2x = hx;
-    anchor.cp2y = hy;
-    const dx = hx - anchor.x;
-    const dy = hy - anchor.y;
-    anchor.cp1x = anchor.x - dx;
-    anchor.cp1y = anchor.y - dy;
+    const anchor = anchors[dragIndex];
+    if (hasDraggedHandleEnough) {
+      const hx = snap(pt.x);
+      const hy = snap(pt.y);
+      anchor.cp2x = hx;
+      anchor.cp2y = hy;
+      const dx = hx - anchor.x;
+      const dy = hy - anchor.y;
+      anchor.cp1x = anchor.x - dx;
+      anchor.cp1y = anchor.y - dy;
+    } else {
+      delete anchor.cp1x;
+      delete anchor.cp1y;
+      delete anchor.cp2x;
+      delete anchor.cp2y;
+    }
 
     activePathEl.setAttribute('d', buildSvgPathData(anchors, false));
     renderOverlay();
   }
 });
 
-svg.addEventListener('pointerup', () => {
+function handlePointerEnd(e) {
+  activePointers.delete(e.pointerId);
+  if (activePointers.size < 2) {
+    pinchStartDist = 0;
+    pinchStartViewBox = null;
+    pinchStartMidClient = null;
+  }
+
   if (currentTool === 'pen' && isDraggingHandle && activePathEl && anchors.length > 0) {
     recordHistory();
   }
@@ -325,14 +456,67 @@ svg.addEventListener('pointerup', () => {
   isPanning = false;
   isDraggingHandle = false;
   dragIndex = -1;
+  anchorOrigin = null;
+  hasDraggedHandleEnough = false;
   isDraggingObject = false;
-  moveOrigData = null;
+  moveOrigItems = [];
   hasMovedObject = false;
-});
+}
+
+svg.addEventListener('pointerup', handlePointerEnd);
+svg.addEventListener('pointercancel', handlePointerEnd);
 
 function setActiveTool(toolName) {
   currentTool = toolName;
   document.getElementById('tool-pen').classList.toggle('active', toolName === 'pen');
+  document.getElementById('tool-select').classList.toggle('active', toolName === 'select');
+  document.getElementById('tool-pan').classList.toggle('active', toolName === 'pan');
+}
+
+document.getElementById('tool-pen').addEventListener('click', () => setActiveTool('pen'));
+document.getElementById('tool-select').addEventListener('click', () => setActiveTool('select'));
+document.getElementById('tool-pan').addEventListener('click', () => setActiveTool('pan'));
+
+document.getElementById('toggle-grid').addEventListener('click', (e) => {
+  snapEnabled = !snapEnabled;
+  e.target.textContent = `Snap Grid: ${snapEnabled ? 'ON' : 'OFF'}`;
+  e.target.classList.toggle('active', snapEnabled);
+});
+
+document.getElementById('close-path').addEventListener('click', closeActivePath);
+
+document.getElementById('finish-path').addEventListener('click', () => {
+  activePathEl = null;
+  anchors = [];
+  renderOverlay();
+  recordHistory();
+  statusEl.textContent = 'Path terbuka dilepas.';
+});
+
+undoBtn.addEventListener('click', undo);
+redoBtn.addEventListener('click', redo);
+
+document.getElementById('zoom-in').addEventListener('click', () => zoomBy(0.8));
+document.getElementById('zoom-out').addEventListener('click', () => zoomBy(1.25));
+
+document.getElementById('clear-canvas').addEventListener('click', () => {
+  drawingLayer.innerHTML = '';
+  overlayLayer.innerHTML = '';
+  activePathEl = null;
+  anchors = [];
+  selectedPaths = [];
+  recordHistory();
+  statusEl.textContent = 'Kanvas dibersihkan.';
+});
+
+recordHistory();
+
+window.VectorApp = {
+  recordHistory,
+  getSelectedPaths,
+  setSelection
+};
+ist.toggle('active', toolName === 'pen');
   document.getElementById('tool-select').classList.toggle('active', toolName === 'select');
   document.getElementById('tool-pan').classList.toggle('active', toolName === 'pan');
 }
