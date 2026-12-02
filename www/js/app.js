@@ -26,7 +26,7 @@
 
   var GRID_SIZE = 20;
   var snapEnabled = true;
-  var currentTool = 'pen'; // 'pen' | 'select' | 'pan'
+  var currentTool = 'pen';
 
   var anchors = [];
   var activePathEl = null;
@@ -312,6 +312,312 @@
         handle.setAttribute('r', '4');
         handle.setAttribute('fill', '#38bdf8');
         overlayLayer.appendChild(handle);
+      }
+
+      var node = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      node.setAttribute('x', pt.x - 4);
+      node.setAttribute('y', pt.y - 4);
+      node.setAttribute('width', '8');
+      node.setAttribute('height', '8');
+      node.setAttribute('fill', idx === 0 ? '#22c55e' : '#ffffff');
+      node.setAttribute('stroke', '#2563eb');
+      node.setAttribute('stroke-width', '1.5');
+      overlayLayer.appendChild(node);
+    });
+  }
+
+  function startNewPathIfNeeded() {
+    if (!activePathEl) {
+      var fillVal = fillInput ? fillInput.value : '#3b82f6';
+      var strokeVal = strokeInput ? strokeInput.value : '#60a5fa';
+      activePathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      activePathEl.setAttribute('fill', fillVal);
+      activePathEl.setAttribute('fill-opacity', '0.25');
+      activePathEl.setAttribute('stroke', strokeVal);
+      activePathEl.setAttribute('stroke-width', '2');
+      drawingLayer.appendChild(activePathEl);
+      anchors = [];
+      selectedPaths = [];
+    }
+  }
+
+  function getTwoPointers() {
+    var pts = Array.from(activePointers.values());
+    return pts.length >= 2 ? [pts[0], pts[1]] : null;
+  }
+
+  function distanceBetween(a, b) {
+    return Math.hypot(b.x - a.x, b.y - a.y);
+  }
+
+  function midpointBetween(a, b) {
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  }
+
+  function onPointerDown(e) {
+    e.preventDefault();
+    var pid = e.pointerId !== undefined ? e.pointerId : 1;
+    activePointers.set(pid, { x: e.clientX, y: e.clientY });
+
+    var twoPts = getTwoPointers();
+    if (twoPts) {
+      isDraggingHandle = false;
+      isDraggingObject = false;
+      isPanning = false;
+      pinchStartDist = Math.max(10, distanceBetween(twoPts[0], twoPts[1]));
+      pinchStartMidClient = midpointBetween(twoPts[0], twoPts[1]);
+      pinchStartViewBox = { x: viewBox.x, y: viewBox.y, w: viewBox.w, h: viewBox.h };
+      return;
+    }
+
+    var pt = clientToSvg(e.clientX, e.clientY);
+
+    if (currentTool === 'pan') {
+      isPanning = true;
+      panStart = { x: e.clientX, y: e.clientY };
+      return;
+    }
+
+    if (currentTool === 'select') {
+      var targetPath = e.target && e.target.closest ? e.target.closest('#drawing-layer path') : null;
+      if (targetPath) {
+        if (!selectedPaths.includes(targetPath)) {
+          toggleSelectPath(targetPath);
+        }
+        isDraggingObject = true;
+        hasMovedObject = false;
+        moveStartSvg = pt;
+        moveOrigItems = getSelectedPaths().map(function (el) {
+          return {
+            el: el,
+            d: el.getAttribute('d')
+          };
+        });
+        setStatus(selectedPaths.length + ' objek terpilih. Geser untuk memindahkan.');
+      } else {
+        selectedPaths = [];
+        renderOverlay();
+        setStatus('Seleksi dilepas.');
+      }
+      return;
+    }
+
+    if (currentTool === 'pen') {
+      startNewPathIfNeeded();
+      var sx = snap(pt.x);
+      var sy = snap(pt.y);
+
+      if (anchors.length > 2) {
+        var first = anchors[0];
+        var dist = Math.hypot(pt.x - first.x, pt.y - first.y);
+        if (dist < 14) {
+          closeActivePath();
+          return;
+        }
+      }
+
+      anchors.push({ x: sx, y: sy });
+      dragIndex = anchors.length - 1;
+      anchorOrigin = { x: sx, y: sy };
+      hasDraggedHandleEnough = false;
+      isDraggingHandle = true;
+      activePathEl.setAttribute('d', buildSvgPathData(anchors, false));
+      renderOverlay();
+      setStatus('Titik #' + anchors.length + ' ditambahkan (' + sx + ', ' + sy + ').');
+    }
+  }
+
+  function onPointerMove(e) {
+    var pid = e.pointerId !== undefined ? e.pointerId : 1;
+    if (!activePointers.has(pid)) return;
+    e.preventDefault();
+    activePointers.set(pid, { x: e.clientX, y: e.clientY });
+
+    var twoPts = getTwoPointers();
+    if (twoPts && pinchStartViewBox && pinchStartMidClient) {
+      var currDist = Math.max(10, distanceBetween(twoPts[0], twoPts[1]));
+      var currMid = midpointBetween(twoPts[0], twoPts[1]);
+      var scale = pinchStartDist / currDist;
+
+      var newW = Math.max(120, Math.min(4000, pinchStartViewBox.w * scale));
+      var newH = Math.max(90, Math.min(3000, pinchStartViewBox.h * scale));
+
+      var rect = svg.getBoundingClientRect();
+      var panDx = ((currMid.x - pinchStartMidClient.x) / rect.width) * newW;
+      var panDy = ((currMid.y - pinchStartMidClient.y) / rect.height) * newH;
+
+      var centerOffsetX = (pinchStartViewBox.w - newW) / 2;
+      var centerOffsetY = (pinchStartViewBox.h - newH) / 2;
+
+      viewBox.x = pinchStartViewBox.x + centerOffsetX - panDx;
+      viewBox.y = pinchStartViewBox.y + centerOffsetY - panDy;
+      viewBox.w = newW;
+      viewBox.h = newH;
+
+      updateViewBox();
+      var zoomPercent = Math.round((800 / viewBox.w) * 100);
+      setStatus('Zoom: ' + zoomPercent + '%');
+      return;
+    }
+
+    if (isPanning) {
+      var pRect = svg.getBoundingClientRect();
+      var pDx = ((e.clientX - panStart.x) / pRect.width) * viewBox.w;
+      var pDy = ((e.clientY - panStart.y) / pRect.height) * viewBox.h;
+      viewBox.x -= pDx;
+      viewBox.y -= pDy;
+      updateViewBox();
+      panStart = { x: e.clientX, y: e.clientY };
+      return;
+    }
+
+    if (currentTool === 'select' && isDraggingObject && moveOrigItems.length > 0) {
+      var mPt = clientToSvg(e.clientX, e.clientY);
+      var dx = mPt.x - moveStartSvg.x;
+      var dy = mPt.y - moveStartSvg.y;
+      if (snapEnabled) {
+        dx = snap(dx);
+        dy = snap(dy);
+      }
+      if (dx !== 0 || dy !== 0) {
+        hasMovedObject = true;
+        moveOrigItems.forEach(function (item) {
+          item.el.setAttribute('d', shiftNumbersInPathData(item.d, dx, dy));
+        });
+        renderOverlay();
+      }
+      return;
+    }
+
+    if (currentTool === 'pen' && isDraggingHandle && dragIndex >= 0 && anchorOrigin) {
+      var hPt = clientToSvg(e.clientX, e.clientY);
+      var dragDist = Math.hypot(hPt.x - anchorOrigin.x, hPt.y - anchorOrigin.y);
+      if (dragDist > 5) {
+        hasDraggedHandleEnough = true;
+      }
+
+      var anchor = anchors[dragIndex];
+      if (hasDraggedHandleEnough) {
+        var hx = snap(hPt.x);
+        var hy = snap(hPt.y);
+        anchor.cp2x = hx;
+        anchor.cp2y = hy;
+        var hdx = hx - anchor.x;
+        var hdy = hy - anchor.y;
+        anchor.cp1x = anchor.x - hdx;
+        anchor.cp1y = anchor.y - hdy;
+      } else {
+        delete anchor.cp1x;
+        delete anchor.cp1y;
+        delete anchor.cp2x;
+        delete anchor.cp2y;
+      }
+
+      activePathEl.setAttribute('d', buildSvgPathData(anchors, false));
+      renderOverlay();
+    }
+  }
+
+  function handlePointerEnd(e) {
+    var pid = e.pointerId !== undefined ? e.pointerId : 1;
+    activePointers.delete(pid);
+    if (activePointers.size < 2) {
+      pinchStartDist = 0;
+      pinchStartViewBox = null;
+      pinchStartMidClient = null;
+    }
+
+    if (currentTool === 'pen' && isDraggingHandle && activePathEl && anchors.length > 0) {
+      recordHistory();
+    }
+    if (currentTool === 'select' && isDraggingObject && hasMovedObject) {
+      recordHistory();
+    }
+
+    isPanning = false;
+    isDraggingHandle = false;
+    dragIndex = -1;
+    anchorOrigin = null;
+    hasDraggedHandleEnough = false;
+    isDraggingObject = false;
+    moveOrigItems = [];
+    hasMovedObject = false;
+  }
+
+  svg.addEventListener('pointerdown', onPointerDown, { passive: false });
+  svg.addEventListener('pointermove', onPointerMove, { passive: false });
+  svg.addEventListener('pointerup', handlePointerEnd);
+  svg.addEventListener('pointercancel', handlePointerEnd);
+
+  function setActiveTool(toolName) {
+    currentTool = toolName;
+    var penBtn = document.getElementById('tool-pen');
+    var selBtn = document.getElementById('tool-select');
+    var panBtn = document.getElementById('tool-pan');
+    if (penBtn) penBtn.classList.toggle('active', toolName === 'pen');
+    if (selBtn) selBtn.classList.toggle('active', toolName === 'select');
+    if (panBtn) panBtn.classList.toggle('active', toolName === 'pan');
+    setStatus('Tool aktif: ' + toolName.toUpperCase());
+  }
+
+  function bindClick(id, fn) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('click', fn);
+  }
+
+  bindClick('tool-pen', function () { setActiveTool('pen'); });
+  bindClick('tool-select', function () { setActiveTool('select'); });
+  bindClick('tool-pan', function () { setActiveTool('pan'); });
+
+  bindClick('toggle-grid', function (e) {
+    snapEnabled = !snapEnabled;
+    e.currentTarget.textContent = 'Snap Grid: ' + (snapEnabled ? 'ON' : 'OFF');
+    e.currentTarget.classList.toggle('active', snapEnabled);
+    setStatus('Snap Grid ' + (snapEnabled ? 'diaktifkan' : 'dimatikan'));
+  });
+
+  bindClick('close-path', closeActivePath);
+
+  bindClick('finish-path', function () {
+    activePathEl = null;
+    anchors = [];
+    renderOverlay();
+    recordHistory();
+    setStatus('Path terbuka dilepas.');
+  });
+
+  bindClick('duplicate-selected', duplicateSelected);
+  bindClick('delete-selected', deleteSelected);
+
+  if (fillInput) fillInput.addEventListener('input', applyColorsToSelection);
+  if (strokeInput) strokeInput.addEventListener('input', applyColorsToSelection);
+
+  bindClick('undo-btn', undo);
+  bindClick('redo-btn', redo);
+
+  bindClick('zoom-in', function () { zoomBy(0.8); });
+  bindClick('zoom-out', function () { zoomBy(1.25); });
+
+  bindClick('clear-canvas', function () {
+    drawingLayer.innerHTML = '';
+    overlayLayer.innerHTML = '';
+    activePathEl = null;
+    anchors = [];
+    selectedPaths = [];
+    recordHistory();
+    setStatus('Kanvas dibersihkan.');
+  });
+
+  recordHistory();
+  setStatus('Siap. Gunakan Pen Tool untuk membuat titik.');
+
+  window.VectorApp = {
+    recordHistory: recordHistory,
+    getSelectedPaths: getSelectedPaths,
+    setSelection: setSelection
+  };
+})();
+ndle);
       }
 
       var node = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
