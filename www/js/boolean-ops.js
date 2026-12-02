@@ -1,4 +1,3 @@
-// Modul Boolean Operations berbasis Paper.js untuk objek path SVG di #drawing-layer
 (function () {
   let paperReady = false;
   let offscreenCanvas = null;
@@ -19,12 +18,16 @@
     const trimmed = (d || '').trim();
     if (!trimmed) return '';
     if (/[zZ]\s*$/.test(trimmed)) return trimmed;
-    return `${trimmed} Z`;
+    return trimmed + ' Z';
   }
 
   function getTargetPaths(drawingLayer) {
-    const selected = window.VectorApp?.getSelectedPaths?.() || [];
-    const validSelected = selected.filter((el) => el && el.isConnected && el.tagName.toLowerCase() === 'path');
+    const selected = window.VectorApp && window.VectorApp.getSelectedPaths
+      ? window.VectorApp.getSelectedPaths()
+      : [];
+    const validSelected = selected.filter(
+      (el) => el && el.isConnected && el.tagName && el.tagName.toLowerCase() === 'path'
+    );
     if (validSelected.length >= 2) {
       return [validSelected[0], validSelected[1]];
     }
@@ -45,20 +48,17 @@
 
     const pair = getTargetPaths(drawingLayer);
     if (!pair) {
-      if (statusEl) {
-        statusEl.textContent = 'Butuh minimal 2 path di kanvas untuk operasi Boolean.';
-      }
+      if (statusEl) statusEl.textContent = 'Butuh minimal 2 path di kanvas untuk operasi Boolean.';
       return;
     }
 
     if (!ensurePaper()) {
-      if (statusEl) {
-        statusEl.textContent = 'Pustaka Paper.js belum termuat.';
-      }
+      if (statusEl) statusEl.textContent = 'Pustaka Paper.js belum termuat.';
       return;
     }
 
-    const [el1, el2] = pair;
+    const el1 = pair[0];
+    const el2 = pair[1];
     const d1 = normalizeClosedPathData(el1.getAttribute('d'));
     const d2 = normalizeClosedPathData(el2.getAttribute('d'));
 
@@ -71,30 +71,21 @@
 
     let result = null;
     try {
-      if (operation === 'unite') {
-        result = p1.unite(p2);
-      } else if (operation === 'subtract') {
-        result = p1.subtract(p2);
-      } else if (operation === 'intersect') {
-        result = p1.intersect(p2);
-      }
+      if (operation === 'unite') result = p1.unite(p2);
+      else if (operation === 'subtract') result = p1.subtract(p2);
+      else if (operation === 'intersect') result = p1.intersect(p2);
     } catch (err) {
-      if (statusEl) {
-        statusEl.textContent = `Gagal memproses Boolean: ${err.message || err}`;
-      }
+      if (statusEl) statusEl.textContent = 'Error Boolean: ' + (err && err.message ? err.message : err);
       return;
     }
 
-    const resultPathData = result?.pathData;
-    if (!result || !resultPathData) {
-      if (statusEl) {
-        statusEl.textContent = 'Operasi Boolean tidak menghasilkan irisan/bentuk baru.';
-      }
+    if (!result || !result.pathData) {
+      if (statusEl) statusEl.textContent = 'Operasi Boolean tidak menghasilkan bentuk baru.';
       return;
     }
 
     const newPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    newPath.setAttribute('d', resultPathData);
+    newPath.setAttribute('d', result.pathData);
     newPath.setAttribute('fill', el1.getAttribute('fill') || 'rgba(59, 130, 246, 0.25)');
     newPath.setAttribute('stroke', el1.getAttribute('stroke') || '#60a5fa');
     newPath.setAttribute('stroke-width', el1.getAttribute('stroke-width') || '2');
@@ -103,17 +94,19 @@
     el2.remove();
     drawingLayer.appendChild(newPath);
 
-    window.VectorApp?.setSelection?.([newPath]);
-    window.VectorApp?.recordHistory?.();
-
-    if (statusEl) {
-      statusEl.textContent = `Boolean (${operation}) berhasil diterapkan.`;
+    if (window.VectorApp && window.VectorApp.setSelection) {
+      window.VectorApp.setSelection([newPath]);
     }
+    if (window.VectorApp && window.VectorApp.recordHistory) {
+      window.VectorApp.recordHistory();
+    }
+
+    if (statusEl) statusEl.textContent = 'Boolean (' + operation + ') berhasil diterapkan.';
   }
 
   window.VectorBoolean = {
-    unite: () => runBoolean('unite'),
-    subtract: () => runBoolean('subtract'),
-    intersect: () => runBoolean('intersect')
+    unite: function () { runBoolean('unite'); },
+    subtract: function () { runBoolean('subtract'); },
+    intersect: function () { runBoolean('intersect'); }
   };
 })();
