@@ -5,42 +5,63 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Vector Studio</title>
   <style>
-    * { box-sizing: border-box; touch-action: none; user-select: none; }
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
     body { margin: 0; background: #14161a; color: #f1f5f9; font-family: sans-serif; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-    header { display: flex; gap: 6px; padding: 8px 12px; background: #1e2229; border-bottom: 1px solid #2d333d; align-items: center; flex-wrap: wrap; }
-    button { background: #2b303a; color: #e2e8f0; border: 1px solid #3f4654; padding: 6px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+    header { position: relative; z-index: 20; display: flex; gap: 6px; padding: 8px 12px; background: #1e2229; border-bottom: 1px solid #2d333d; align-items: center; flex-wrap: wrap; touch-action: manipulation; }
+    button { position: relative; z-index: 21; background: #2b303a; color: #e2e8f0; border: 1px solid #3f4654; padding: 6px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; touch-action: manipulation; }
     button.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
-    label.color-control { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #cbd5e1; background: #2b303a; border: 1px solid #3f4654; padding: 4px 8px; border-radius: 6px; }
+    label.color-control { position: relative; z-index: 21; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #cbd5e1; background: #2b303a; border: 1px solid #3f4654; padding: 4px 8px; border-radius: 6px; touch-action: manipulation; }
     input[type="color"] { width: 20px; height: 20px; border: none; padding: 0; background: transparent; cursor: pointer; }
-    #viewport { flex: 1; position: relative; overflow: hidden; background: #181b20; }
-    svg#canvas { width: 100%; height: 100%; display: block; }
-    .hint { margin-left: auto; font-size: 12px; color: #94a3b8; }
+    #viewport { position: relative; z-index: 1; flex: 1; overflow: hidden; background: #181b20; touch-action: none; }
+    svg#canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+    .hint { font-size: 12px; color: #94a3b8; max-width: 100%; word-break: break-word; }
+    .hint.error { color: #f87171; font-weight: bold; }
   </style>
+  <script>
+    (function () {
+      function showRuntimeError(message, source, line) {
+        var el = document.getElementById('status');
+        var loc = line ? ' (baris ' + line + ')' : '';
+        var text = 'ERROR: ' + message + loc;
+        if (el) {
+          el.textContent = text;
+          el.classList.add('error');
+        }
+      }
+      window.addEventListener('error', function (e) {
+        showRuntimeError(e.message || 'Unknown error', e.filename, e.lineno);
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var reason = e.reason && e.reason.message ? e.reason.message : String(e.reason || 'Promise rejected');
+        showRuntimeError(reason, '', '');
+      });
+    })();
+  </script>
   <script src="https://unpkg.com/paper@0.12.17/dist/paper-full.min.js"></script>
 </head>
 <body>
-  <header>
-    <button id="tool-pen" class="active">Pen Tool</button>
-    <button id="tool-select">Select / Move</button>
-    <button id="tool-pan">Pan</button>
-    <button id="toggle-grid" class="active">Snap Grid: ON</button>
-    <button id="close-path">Tutup Path</button>
-    <button id="finish-path">Selesaikan Path</button>
-    <button id="duplicate-selected">Duplikat</button>
-    <button id="delete-selected">Hapus</button>
+  <header id="toolbar">
+    <button type="button" id="tool-pen" class="active">Pen Tool</button>
+    <button type="button" id="tool-select">Select / Move</button>
+    <button type="button" id="tool-pan">Pan</button>
+    <button type="button" id="toggle-grid" class="active">Snap Grid: ON</button>
+    <button type="button" id="close-path">Tutup Path</button>
+    <button type="button" id="finish-path">Selesaikan Path</button>
+    <button type="button" id="duplicate-selected">Duplikat</button>
+    <button type="button" id="delete-selected">Hapus</button>
     <label class="color-control">Fill <input type="color" id="fill-color" value="#3b82f6" /></label>
     <label class="color-control">Stroke <input type="color" id="stroke-color" value="#60a5fa" /></label>
-    <button id="undo-btn" disabled>Undo</button>
-    <button id="redo-btn" disabled>Redo</button>
-    <button id="zoom-in">Zoom +</button>
-    <button id="zoom-out">Zoom -</button>
-    <button id="bool-unite">Union</button>
-    <button id="bool-subtract">Subtract</button>
-    <button id="bool-intersect">Intersect</button>
-    <button id="export-svg">Export SVG</button>
-    <button id="clear-canvas">Bersihkan</button>
-    <span class="hint" id="status">Tap/Drag di kanvas untuk membuat titik Bézier</span>
+    <button type="button" id="undo-btn" disabled>Undo</button>
+    <button type="button" id="redo-btn" disabled>Redo</button>
+    <button type="button" id="zoom-in">Zoom +</button>
+    <button type="button" id="zoom-out">Zoom -</button>
+    <button type="button" id="bool-unite">Union</button>
+    <button type="button" id="bool-subtract">Subtract</button>
+    <button type="button" id="bool-intersect">Intersect</button>
+    <button type="button" id="export-svg">Export SVG</button>
+    <button type="button" id="clear-canvas">Bersihkan</button>
+    <div class="hint" id="status">Memuat aplikasi...</div>
   </header>
   <div id="viewport">
     <svg id="canvas" viewBox="0 0 800 600">
@@ -58,18 +79,17 @@
   <script src="js/exporter.js"></script>
   <script src="js/app.js"></script>
   <script>
-    document.getElementById('bool-unite').addEventListener('click', function () {
-      if (window.VectorBoolean) window.VectorBoolean.unite();
-    });
-    document.getElementById('bool-subtract').addEventListener('click', function () {
-      if (window.VectorBoolean) window.VectorBoolean.subtract();
-    });
-    document.getElementById('bool-intersect').addEventListener('click', function () {
-      if (window.VectorBoolean) window.VectorBoolean.intersect();
-    });
-    document.getElementById('export-svg').addEventListener('click', function () {
-      if (window.VectorExporter) window.VectorExporter.exportSvg();
-    });
+    (function () {
+      var u = document.getElementById('bool-unite');
+      var s = document.getElementById('bool-subtract');
+      var i = document.getElementById('bool-intersect');
+      var ex = document.getElementById('export-svg');
+      if (u) u.addEventListener('click', function () { if (window.VectorBoolean) window.VectorBoolean.unite(); });
+      if (s) s.addEventListener('click', function () { if (window.VectorBoolean) window.VectorBoolean.subtract(); });
+      if (i) i.addEventListener('click', function () { if (window.VectorBoolean) window.VectorBoolean.intersect(); });
+      if (ex) ex.addEventListener('click', function () { if (window.VectorExporter) window.VectorExporter.exportSvg(); });
+    })();
   </script>
 </body>
-</html>
+      </html>
+      
