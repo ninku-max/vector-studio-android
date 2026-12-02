@@ -6,6 +6,8 @@
 
   const undoBtn = document.getElementById('undo-btn');
   const redoBtn = document.getElementById('redo-btn');
+  const fillInput = document.getElementById('fill-color');
+  const strokeInput = document.getElementById('stroke-color');
 
   function setStatus(msg) {
     if (statusEl) statusEl.textContent = msg;
@@ -176,12 +178,16 @@
   }
 
   function getSelectedPaths() {
-    selectedPaths = selectedPaths.filter((el) => el && el.isConnected);
+    selectedPaths = selectedPaths.filter(function (el) {
+      return el && el.isConnected;
+    });
     return selectedPaths;
   }
 
   function setSelection(paths) {
-    selectedPaths = Array.from(new Set(paths || [])).filter((el) => el && el.isConnected);
+    selectedPaths = Array.from(new Set(paths || [])).filter(function (el) {
+      return el && el.isConnected;
+    });
     renderOverlay();
   }
 
@@ -194,6 +200,55 @@
     }
     renderOverlay();
     setStatus(selectedPaths.length + ' objek terpilih.');
+  }
+
+  function applyColorsToSelection() {
+    const targets = getSelectedPaths();
+    if (targets.length === 0) return;
+    const fillVal = fillInput ? fillInput.value : '#3b82f6';
+    const strokeVal = strokeInput ? strokeInput.value : '#60a5fa';
+    targets.forEach(function (el) {
+      el.setAttribute('fill', fillVal);
+      el.setAttribute('fill-opacity', '0.35');
+      el.setAttribute('stroke', strokeVal);
+    });
+    recordHistory();
+    setStatus('Warna diterapkan ke ' + targets.length + ' objek terpilih.');
+  }
+
+  function duplicateSelected() {
+    const targets = getSelectedPaths();
+    if (targets.length === 0) {
+      setStatus('Pilih minimal 1 objek untuk diduplikat.');
+      return;
+    }
+    const offset = snapEnabled ? GRID_SIZE : 20;
+    const created = [];
+    targets.forEach(function (el) {
+      const clone = el.cloneNode(true);
+      const shiftedD = shiftNumbersInPathData(clone.getAttribute('d'), offset, offset);
+      clone.setAttribute('d', shiftedD);
+      drawingLayer.appendChild(clone);
+      created.push(clone);
+    });
+    setSelection(created);
+    recordHistory();
+    setStatus(created.length + ' objek diduplikat.');
+  }
+
+  function deleteSelected() {
+    const targets = getSelectedPaths();
+    if (targets.length === 0) {
+      setStatus('Tidak ada objek terpilih untuk dihapus.');
+      return;
+    }
+    targets.forEach(function (el) {
+      el.remove();
+    });
+    selectedPaths = [];
+    renderOverlay();
+    recordHistory();
+    setStatus(targets.length + ' objek dihapus.');
   }
 
   function closeActivePath() {
@@ -212,7 +267,7 @@
   }
 
   function renderSelectionBoxes() {
-    getSelectedPaths().forEach((el) => {
+    getSelectedPaths().forEach(function (el) {
       let bbox;
       try {
         bbox = el.getBBox();
@@ -238,7 +293,7 @@
     overlayLayer.innerHTML = '';
     renderSelectionBoxes();
 
-    anchors.forEach((pt, idx) => {
+    anchors.forEach(function (pt, idx) {
       if (pt.cp2x !== undefined && pt.cp2y !== undefined) {
         const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
         line.setAttribute('x1', pt.x);
@@ -271,9 +326,12 @@
 
   function startNewPathIfNeeded() {
     if (!activePathEl) {
+      const fillVal = fillInput ? fillInput.value : '#3b82f6';
+      const strokeVal = strokeInput ? strokeInput.value : '#60a5fa';
       activePathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      activePathEl.setAttribute('fill', 'rgba(59, 130, 246, 0.15)');
-      activePathEl.setAttribute('stroke', '#60a5fa');
+      activePathEl.setAttribute('fill', fillVal);
+      activePathEl.setAttribute('fill-opacity', '0.25');
+      activePathEl.setAttribute('stroke', strokeVal);
       activePathEl.setAttribute('stroke-width', '2');
       drawingLayer.appendChild(activePathEl);
       anchors = [];
@@ -305,6 +363,252 @@
       pinchStartDist = Math.max(10, distanceBetween(twoPts[0], twoPts[1]));
       pinchStartMidClient = midpointBetween(twoPts[0], twoPts[1]);
       pinchStartViewBox = { x: viewBox.x, y: viewBox.y, w: viewBox.w, h: viewBox.h };
+      return;
+    }
+
+    const pt = clientToSvg(e.clientX, e.clientY);
+
+    if (currentTool === 'pan') {
+      isPanning = true;
+      panStart = { x: e.clientX, y: e.clientY };
+      return;
+    }
+
+    if (currentTool === 'select') {
+      const targetPath = e.target && e.target.closest ? e.target.closest('#drawing-layer path') : null;
+      if (targetPath) {
+        if (!selectedPaths.includes(targetPath)) {
+          toggleSelectPath(targetPath);
+        }
+        isDraggingObject = true;
+        hasMovedObject = false;
+        moveStartSvg = pt;
+        moveOrigItems = getSelectedPaths().map(function (el) {
+          return {
+            el: el,
+            d: el.getAttribute('d')
+          };
+        });
+        setStatus(selectedPaths.length + ' objek terpilih. Geser untuk memindahkan.');
+      } else {
+        selectedPaths = [];
+        renderOverlay();
+        setStatus('Seleksi dilepas.');
+      }
+      return;
+    }
+
+    if (currentTool === 'pen') {
+      startNewPathIfNeeded();
+      const sx = snap(pt.x);
+      const sy = snap(pt.y);
+
+      if (anchors.length > 2) {
+        const first = anchors[0];
+        const dist = Math.hypot(pt.x - first.x, pt.y - first.y);
+        if (dist < 14) {
+          closeActivePath();
+          return;
+        }
+      }
+
+      anchors.push({ x: sx, y: sy });
+      dragIndex = anchors.length - 1;
+      anchorOrigin = { x: sx, y: sy };
+      hasDraggedHandleEnough = false;
+      isDraggingHandle = true;
+      activePathEl.setAttribute('d', buildSvgPathData(anchors, false));
+      renderOverlay();
+      setStatus('Titik #' + anchors.length + ' ditambahkan (' + sx + ', ' + sy + ').');
+    }
+  });
+
+  svg.addEventListener('pointermove', function (e) {
+    if (!activePointers.has(e.pointerId)) return;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    const twoPts = getTwoPointers();
+    if (twoPts && pinchStartViewBox && pinchStartMidClient) {
+      const currDist = Math.max(10, distanceBetween(twoPts[0], twoPts[1]));
+      const currMid = midpointBetween(twoPts[0], twoPts[1]);
+      const scale = pinchStartDist / currDist;
+
+      const newW = Math.max(120, Math.min(4000, pinchStartViewBox.w * scale));
+      const newH = Math.max(90, Math.min(3000, pinchStartViewBox.h * scale));
+
+      const rect = svg.getBoundingClientRect();
+      const panDx = ((currMid.x - pinchStartMidClient.x) / rect.width) * newW;
+      const panDy = ((currMid.y - pinchStartMidClient.y) / rect.height) * newH;
+
+      const centerOffsetX = (pinchStartViewBox.w - newW) / 2;
+      const centerOffsetY = (pinchStartViewBox.h - newH) / 2;
+
+      viewBox.x = pinchStartViewBox.x + centerOffsetX - panDx;
+      viewBox.y = pinchStartViewBox.y + centerOffsetY - panDy;
+      viewBox.w = newW;
+      viewBox.h = newH;
+
+      updateViewBox();
+      const zoomPercent = Math.round((800 / viewBox.w) * 100);
+      setStatus('Zoom: ' + zoomPercent + '%');
+      return;
+    }
+
+    if (isPanning) {
+      const rect = svg.getBoundingClientRect();
+      const dx = ((e.clientX - panStart.x) / rect.width) * viewBox.w;
+      const dy = ((e.clientY - panStart.y) / rect.height) * viewBox.h;
+      viewBox.x -= dx;
+      viewBox.y -= dy;
+      updateViewBox();
+      panStart = { x: e.clientX, y: e.clientY };
+      return;
+    }
+
+    if (currentTool === 'select' && isDraggingObject && moveOrigItems.length > 0) {
+      const pt = clientToSvg(e.clientX, e.clientY);
+      let dx = pt.x - moveStartSvg.x;
+      let dy = pt.y - moveStartSvg.y;
+      if (snapEnabled) {
+        dx = snap(dx);
+        dy = snap(dy);
+      }
+      if (dx !== 0 || dy !== 0) {
+        hasMovedObject = true;
+        moveOrigItems.forEach(function (item) {
+          item.el.setAttribute('d', shiftNumbersInPathData(item.d, dx, dy));
+        });
+        renderOverlay();
+      }
+      return;
+    }
+
+    if (currentTool === 'pen' && isDraggingHandle && dragIndex >= 0 && anchorOrigin) {
+      const pt = clientToSvg(e.clientX, e.clientY);
+      const dragDist = Math.hypot(pt.x - anchorOrigin.x, pt.y - anchorOrigin.y);
+      if (dragDist > 5) {
+        hasDraggedHandleEnough = true;
+      }
+
+      const anchor = anchors[dragIndex];
+      if (hasDraggedHandleEnough) {
+        const hx = snap(pt.x);
+        const hy = snap(pt.y);
+        anchor.cp2x = hx;
+        anchor.cp2y = hy;
+        const dx = hx - anchor.x;
+        const dy = hy - anchor.y;
+        anchor.cp1x = anchor.x - dx;
+        anchor.cp1y = anchor.y - dy;
+      } else {
+        delete anchor.cp1x;
+        delete anchor.cp1y;
+        delete anchor.cp2x;
+        delete anchor.cp2y;
+      }
+
+      activePathEl.setAttribute('d', buildSvgPathData(anchors, false));
+      renderOverlay();
+    }
+  });
+
+  function handlePointerEnd(e) {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size < 2) {
+      pinchStartDist = 0;
+      pinchStartViewBox = null;
+      pinchStartMidClient = null;
+    }
+
+    if (currentTool === 'pen' && isDraggingHandle && activePathEl && anchors.length > 0) {
+      recordHistory();
+    }
+    if (currentTool === 'select' && isDraggingObject && hasMovedObject) {
+      recordHistory();
+    }
+
+    isPanning = false;
+    isDraggingHandle = false;
+    dragIndex = -1;
+    anchorOrigin = null;
+    hasDraggedHandleEnough = false;
+    isDraggingObject = false;
+    moveOrigItems = [];
+    hasMovedObject = false;
+  }
+
+  svg.addEventListener('pointerup', handlePointerEnd);
+  svg.addEventListener('pointercancel', handlePointerEnd);
+
+  function setActiveTool(toolName) {
+    currentTool = toolName;
+    const penBtn = document.getElementById('tool-pen');
+    const selBtn = document.getElementById('tool-select');
+    const panBtn = document.getElementById('tool-pan');
+    if (penBtn) penBtn.classList.toggle('active', toolName === 'pen');
+    if (selBtn) selBtn.classList.toggle('active', toolName === 'select');
+    if (panBtn) panBtn.classList.toggle('active', toolName === 'pan');
+    setStatus('Tool aktif: ' + toolName.toUpperCase());
+  }
+
+  function bindClick(id, fn) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', fn);
+  }
+
+  bindClick('tool-pen', function () { setActiveTool('pen'); });
+  bindClick('tool-select', function () { setActiveTool('select'); });
+  bindClick('tool-pan', function () { setActiveTool('pan'); });
+
+  bindClick('toggle-grid', function (e) {
+    snapEnabled = !snapEnabled;
+    e.currentTarget.textContent = 'Snap Grid: ' + (snapEnabled ? 'ON' : 'OFF');
+    e.currentTarget.classList.toggle('active', snapEnabled);
+    setStatus('Snap Grid ' + (snapEnabled ? 'diaktifkan' : 'dimatikan'));
+  });
+
+  bindClick('close-path', closeActivePath);
+
+  bindClick('finish-path', function () {
+    activePathEl = null;
+    anchors = [];
+    renderOverlay();
+    recordHistory();
+    setStatus('Path terbuka dilepas.');
+  });
+
+  bindClick('duplicate-selected', duplicateSelected);
+  bindClick('delete-selected', deleteSelected);
+
+  if (fillInput) fillInput.addEventListener('input', applyColorsToSelection);
+  if (strokeInput) strokeInput.addEventListener('input', applyColorsToSelection);
+
+  bindClick('undo-btn', undo);
+  bindClick('redo-btn', redo);
+
+  bindClick('zoom-in', function () { zoomBy(0.8); });
+  bindClick('zoom-out', function () { zoomBy(1.25); });
+
+  bindClick('clear-canvas', function () {
+    drawingLayer.innerHTML = '';
+    overlayLayer.innerHTML = '';
+    activePathEl = null;
+    anchors = [];
+    selectedPaths = [];
+    recordHistory();
+    setStatus('Kanvas dibersihkan.');
+  });
+
+  recordHistory();
+  setStatus('Siap. Gunakan Pen Tool untuk membuat titik.');
+
+  window.VectorApp = {
+    recordHistory: recordHistory,
+    getSelectedPaths: getSelectedPaths,
+    setSelection: setSelection
+  };
+})();
+wBox.x, y: viewBox.y, w: viewBox.w, h: viewBox.h };
       return;
     }
 
