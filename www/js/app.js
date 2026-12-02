@@ -18,6 +18,24 @@ let viewBox = { x: 0, y: 0, w: 800, h: 600 };
 let isPanning = false;
 let panStart = { x: 0, y: 0 };
 
+function updateViewBox() {
+  svg.setAttribute('viewBox', `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`);
+}
+
+function zoomBy(factor) {
+  const centerX = viewBox.x + viewBox.w / 2;
+  const centerY = viewBox.y + viewBox.h / 2;
+  const newW = Math.max(100, Math.min(4000, viewBox.w * factor));
+  const newH = Math.max(75, Math.min(3000, viewBox.h * factor));
+  viewBox.x = centerX - newW / 2;
+  viewBox.y = centerY - newH / 2;
+  viewBox.w = newW;
+  viewBox.h = newH;
+  updateViewBox();
+  const zoomPercent = Math.round((800 / viewBox.w) * 100);
+  statusEl.textContent = `Zoom: ${zoomPercent}%`;
+}
+
 function snap(val) {
   if (!snapEnabled) return Number(val.toFixed(2));
   return Math.round(val / GRID_SIZE) * GRID_SIZE;
@@ -57,10 +75,21 @@ function buildSvgPathData(pts, closed = false) {
   return d;
 }
 
+function closeActivePath() {
+  if (!activePathEl || anchors.length < 3) {
+    statusEl.textContent = 'Buat minimal 3 titik sebelum menutup path.';
+    return;
+  }
+  activePathEl.setAttribute('d', buildSvgPathData(anchors, true));
+  activePathEl = null;
+  anchors = [];
+  renderOverlay();
+  statusEl.textContent = 'Path berhasil ditutup.';
+}
+
 function renderOverlay() {
   overlayLayer.innerHTML = '';
   anchors.forEach((pt, idx) => {
-    // Garis & handle kontrol jika ada
     if (pt.cp2x !== undefined && pt.cp2y !== undefined) {
       const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
       line.setAttribute('x1', pt.x);
@@ -79,7 +108,6 @@ function renderOverlay() {
       overlayLayer.appendChild(handle);
     }
 
-    // Anchor node
     const node = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
     node.setAttribute('x', pt.x - 4);
     node.setAttribute('y', pt.y - 4);
@@ -117,16 +145,11 @@ svg.addEventListener('pointerdown', (e) => {
     const sx = snap(pt.x);
     const sy = snap(pt.y);
 
-    // Cek jika klik dekat anchor pertama untuk menutup path
     if (anchors.length > 2) {
       const first = anchors[0];
       const dist = Math.hypot(pt.x - first.x, pt.y - first.y);
-      if (dist < 12) {
-        activePathEl.setAttribute('d', buildSvgPathData(anchors, true));
-        activePathEl = null;
-        anchors = [];
-        renderOverlay();
-        statusEl.textContent = 'Path tertutup dan disimpan ke layer.';
+      if (dist < 14) {
+        closeActivePath();
         return;
       }
     }
@@ -146,7 +169,7 @@ svg.addEventListener('pointermove', (e) => {
     const dy = ((e.clientY - panStart.y) / rect.height) * viewBox.h;
     viewBox.x -= dx;
     viewBox.y -= dy;
-    svg.setAttribute('viewBox', `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`);
+    updateViewBox();
     panStart = { x: e.clientX, y: e.clientY };
     return;
   }
@@ -157,7 +180,6 @@ svg.addEventListener('pointermove', (e) => {
     const hx = snap(pt.x);
     const hy = snap(pt.y);
 
-    // Handle keluar (cp2) dan handle simetris masuk (cp1)
     anchor.cp2x = hx;
     anchor.cp2y = hy;
     const dx = hx - anchor.x;
@@ -176,7 +198,6 @@ svg.addEventListener('pointerup', () => {
   dragIndex = -1;
 });
 
-// Kontrol UI
 document.getElementById('tool-pen').addEventListener('click', (e) => {
   currentTool = 'pen';
   e.target.classList.add('active');
@@ -195,11 +216,17 @@ document.getElementById('toggle-grid').addEventListener('click', (e) => {
   e.target.classList.toggle('active', snapEnabled);
 });
 
+document.getElementById('close-path').addEventListener('click', closeActivePath);
+
 document.getElementById('finish-path').addEventListener('click', () => {
   activePathEl = null;
   anchors = [];
   renderOverlay();
+  statusEl.textContent = 'Path terbuka dilepas.';
 });
+
+document.getElementById('zoom-in').addEventListener('click', () => zoomBy(0.8));
+document.getElementById('zoom-out').addEventListener('click', () => zoomBy(1.25));
 
 document.getElementById('clear-canvas').addEventListener('click', () => {
   drawingLayer.innerHTML = '';
@@ -207,4 +234,3 @@ document.getElementById('clear-canvas').addEventListener('click', () => {
   activePathEl = null;
   anchors = [];
 });
-      
