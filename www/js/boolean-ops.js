@@ -15,59 +15,99 @@
     return true;
   }
 
+  function normalizeClosedPathData(d) {
+    const trimmed = (d || '').trim();
+    if (!trimmed) return '';
+    if (/[zZ]\s*$/.test(trimmed)) return trimmed;
+    return `${trimmed} Z`;
+  }
+
+  function getTargetPaths(drawingLayer) {
+    const selected = window.VectorApp?.getSelectedPaths?.() || [];
+    const validSelected = selected.filter((el) => el && el.isConnected && el.tagName.toLowerCase() === 'path');
+    if (validSelected.length >= 2) {
+      return [validSelected[0], validSelected[1]];
+    }
+
+    const allPaths = Array.from(drawingLayer.querySelectorAll('path[d]')).filter((el) => {
+      const d = el.getAttribute('d');
+      return d && d.trim().length > 0;
+    });
+
+    if (allPaths.length < 2) return null;
+    return [allPaths[allPaths.length - 2], allPaths[allPaths.length - 1]];
+  }
+
   function runBoolean(operation) {
     const drawingLayer = document.getElementById('drawing-layer');
     const statusEl = document.getElementById('status');
     if (!drawingLayer) return;
 
-    const paths = Array.from(drawingLayer.querySelectorAll('path[d]'))
-      .filter((el) => {
-        const d = el.getAttribute('d');
-        return d && d.trim().length > 0;
-      });
-
-    if (paths.length < 2) {
-      if (statusEl) statusEl.textContent = 'Butuh minimal 2 path di kanvas untuk operasi Boolean.';
+    const pair = getTargetPaths(drawingLayer);
+    if (!pair) {
+      if (statusEl) {
+        statusEl.textContent = 'Butuh minimal 2 path di kanvas untuk operasi Boolean.';
+      }
       return;
     }
 
     if (!ensurePaper()) {
-      if (statusEl) statusEl.textContent = 'Pustaka Paper.js belum termuat.';
+      if (statusEl) {
+        statusEl.textContent = 'Pustaka Paper.js belum termuat.';
+      }
       return;
     }
 
+    const [el1, el2] = pair;
+    const d1 = normalizeClosedPathData(el1.getAttribute('d'));
+    const d2 = normalizeClosedPathData(el2.getAttribute('d'));
+
     paper.project.activeLayer.removeChildren();
 
-    const p1 = new paper.Path(paths[0].getAttribute('d'));
-    const p2 = new paper.Path(paths[1].getAttribute('d'));
+    const p1 = new paper.Path(d1);
+    const p2 = new paper.Path(d2);
+    p1.closed = true;
+    p2.closed = true;
 
     let result = null;
-    if (operation === 'unite') {
-      result = p1.unite(p2);
-    } else if (operation === 'subtract') {
-      result = p1.subtract(p2);
-    } else if (operation === 'intersect') {
-      result = p1.intersect(p2);
+    try {
+      if (operation === 'unite') {
+        result = p1.unite(p2);
+      } else if (operation === 'subtract') {
+        result = p1.subtract(p2);
+      } else if (operation === 'intersect') {
+        result = p1.intersect(p2);
+      }
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `Gagal memproses Boolean: ${err.message || err}`;
+      }
+      return;
     }
 
-    if (!result || !result.pathData) {
-      if (statusEl) statusEl.textContent = 'Operasi Boolean tidak menghasilkan bentuk baru.';
+    const resultPathData = result?.pathData;
+    if (!result || !resultPathData) {
+      if (statusEl) {
+        statusEl.textContent = 'Operasi Boolean tidak menghasilkan irisan/bentuk baru.';
+      }
       return;
     }
 
     const newPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    newPath.setAttribute('d', result.pathData);
-    newPath.setAttribute('fill', paths[0].getAttribute('fill') || 'rgba(59, 130, 246, 0.25)');
-    newPath.setAttribute('stroke', paths[0].getAttribute('stroke') || '#60a5fa');
-    newPath.setAttribute('stroke-width', paths[0].getAttribute('stroke-width') || '2');
+    newPath.setAttribute('d', resultPathData);
+    newPath.setAttribute('fill', el1.getAttribute('fill') || 'rgba(59, 130, 246, 0.25)');
+    newPath.setAttribute('stroke', el1.getAttribute('stroke') || '#60a5fa');
+    newPath.setAttribute('stroke-width', el1.getAttribute('stroke-width') || '2');
 
-    // Hapus dua path sumber lalu masukkan hasil gabungan
-    paths[0].remove();
-    paths[1].remove();
+    el1.remove();
+    el2.remove();
     drawingLayer.appendChild(newPath);
 
+    window.VectorApp?.setSelection?.([newPath]);
+    window.VectorApp?.recordHistory?.();
+
     if (statusEl) {
-      statusEl.textContent = `Boolean (${operation}) berhasil diterapkan ke 2 path pertama.`;
+      statusEl.textContent = `Boolean (${operation}) berhasil diterapkan.`;
     }
   }
 
@@ -77,4 +117,3 @@
     intersect: () => runBoolean('intersect')
   };
 })();
-      
