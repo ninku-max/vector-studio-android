@@ -1,0 +1,6 @@
+{
+  "appId": "com.taufik.vectorstudio",
+  "appName": "Vector Studio",
+  "webDir": "www",
+  "bundledWebRuntime": false
+}
