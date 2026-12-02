@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Vector Studio</title>
+  <style>
+    * { box-sizing: border-box; touch-action: none; user-select: none; }
+    body { margin: 0; background: #14161a; color: #f1f5f9; font-family: sans-serif; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+    header { display: flex; gap: 8px; padding: 8px 12px; background: #1e2229; border-bottom: 1px solid #2d333d; align-items: center; flex-wrap: wrap; }
+    button { background: #2b303a; color: #e2e8f0; border: 1px solid #3f4654; padding: 6px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+    button.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
+    #viewport { flex: 1; position: relative; overflow: hidden; background: #181b20; }
+    svg#canvas { width: 100%; height: 100%; display: block; }
+    .hint { margin-left: auto; font-size: 12px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <header>
+    <button id="tool-pen" class="active">Pen Tool</button>
+    <button id="tool-select">Select / Pan</button>
+    <button id="toggle-grid" class="active">Snap Grid: ON</button>
+    <button id="finish-path">Selesaikan Path</button>
+    <button id="clear-canvas">Bersihkan</button>
+    <span class="hint" id="status">Tap/Drag di kanvas untuk membuat titik Bézier</span>
+  </header>
+  <div id="viewport">
+    <svg id="canvas" viewBox="0 0 800 600">
+      <defs>
+        <pattern id="grid-pattern" width="20" height="20" patternUnits="userSpaceOnUse">
+          <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#262c36" stroke-width="1" />
+        </pattern>
+      </defs>
+      <rect id="grid-bg" x="-2000" y="-2000" width="5000" height="5000" fill="url(#grid-pattern)" />
+      <g id="drawing-layer"></g>
+      <g id="overlay-layer"></g>
+    </svg>
+  </div>
+  <script src="js/app.js"></script>
+</body>
+  </html>
+                                         
