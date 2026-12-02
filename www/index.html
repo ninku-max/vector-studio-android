@@ -7,13 +7,14 @@
   <style>
     * { box-sizing: border-box; touch-action: none; user-select: none; }
     body { margin: 0; background: #14161a; color: #f1f5f9; font-family: sans-serif; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-    header { display: flex; gap: 8px; padding: 8px 12px; background: #1e2229; border-bottom: 1px solid #2d333d; align-items: center; flex-wrap: wrap; }
-    button { background: #2b303a; color: #e2e8f0; border: 1px solid #3f4654; padding: 6px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+    header { display: flex; gap: 6px; padding: 8px 12px; background: #1e2229; border-bottom: 1px solid #2d333d; align-items: center; flex-wrap: wrap; }
+    button { background: #2b303a; color: #e2e8f0; border: 1px solid #3f4654; padding: 6px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; }
     button.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
     #viewport { flex: 1; position: relative; overflow: hidden; background: #181b20; }
     svg#canvas { width: 100%; height: 100%; display: block; }
     .hint { margin-left: auto; font-size: 12px; color: #94a3b8; }
   </style>
+  <script src="https://unpkg.com/paper@0.12.17/dist/paper-full.min.js"></script>
 </head>
 <body>
   <header>
@@ -21,8 +22,11 @@
     <button id="tool-select">Select / Pan</button>
     <button id="toggle-grid" class="active">Snap Grid: ON</button>
     <button id="finish-path">Selesaikan Path</button>
+    <button id="bool-unite">Union</button>
+    <button id="bool-subtract">Subtract</button>
+    <button id="bool-intersect">Intersect</button>
     <button id="clear-canvas">Bersihkan</button>
-    <span class="hint" id="status">Tap/Drag di kanvas untuk membuat titik Bézier</span>
+    <span class="hint" id="status">Buat minimal 2 path tertutup lalu pilih Union / Subtract / Intersect</span>
   </header>
   <div id="viewport">
     <svg id="canvas" viewBox="0 0 800 600">
@@ -36,7 +40,12 @@
       <g id="overlay-layer"></g>
     </svg>
   </div>
+  <script src="js/boolean-ops.js"></script>
   <script src="js/app.js"></script>
+  <script>
+    document.getElementById('bool-unite').addEventListener('click', () => window.VectorBoolean?.unite());
+    document.getElementById('bool-subtract').addEventListener('click', () => window.VectorBoolean?.subtract());
+    document.getElementById('bool-intersect').addEventListener('click', () => window.VectorBoolean?.intersect());
+  </script>
 </body>
-    </html>
-        
+</html>
