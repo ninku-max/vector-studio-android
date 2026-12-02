@@ -1,0 +1,13 @@
+{
+  "name": "vector-studio-android",
+  "version": "0.1.0",
+  "description": "Aplikasi Android Vector Grafis",
+  "scripts": {
+    "build": "echo 'Static web ready'"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.0.0",
+    "@capacitor/cli": "^6.0.0",
+    "@capacitor/core": "^6.0.0"
+  }
+}
