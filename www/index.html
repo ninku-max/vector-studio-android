@@ -7,34 +7,35 @@
   <style>
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
     body { margin: 0; background: #14161a; color: #f1f5f9; font-family: sans-serif; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-    header { position: relative; z-index: 20; display: flex; gap: 6px; padding: 8px 12px; background: #1e2229; border-bottom: 1px solid #2d333d; align-items: center; flex-wrap: wrap; touch-action: manipulation; }
-    button { position: relative; z-index: 21; background: #2b303a; color: #e2e8f0; border: 1px solid #3f4654; padding: 6px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; touch-action: manipulation; }
+    header { position: relative; z-index: 20; display: flex; gap: 5px; padding: 6px 8px; background: #1e2229; border-bottom: 1px solid #2d333d; align-items: center; flex-wrap: wrap; touch-action: manipulation; }
+    button { position: relative; z-index: 21; background: #2b303a; color: #e2e8f0; border: 1px solid #3f4654; padding: 5px 8px; border-radius: 6px; font-size: 11px; cursor: pointer; touch-action: manipulation; }
     button.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
-    label.color-control { position: relative; z-index: 21; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #cbd5e1; background: #2b303a; border: 1px solid #3f4654; padding: 4px 8px; border-radius: 6px; touch-action: manipulation; }
-    input[type="color"] { width: 20px; height: 20px; border: none; padding: 0; background: transparent; cursor: pointer; }
-    #viewport { position: relative; z-index: 1; flex: 1; overflow: hidden; background: #181b20; touch-action: none; }
+    label.color-control { position: relative; z-index: 21; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #cbd5e1; background: #2b303a; border: 1px solid #3f4654; padding: 3px 6px; border-radius: 6px; touch-action: manipulation; }
+    input[type="color"] { width: 18px; height: 18px; border: none; padding: 0; background: transparent; cursor: pointer; }
+    #viewport { position: relative; z-index: 1; flex: 1; overflow: hidden; background: #111317; touch-action: none; }
     svg#canvas { width: 100%; height: 100%; display: block; touch-action: none; }
-    .hint { font-size: 12px; color: #94a3b8; max-width: 100%; word-break: break-word; }
+    .hint { font-size: 11px; color: #94a3b8; width: 100%; padding-top: 2px; }
     .hint.error { color: #f87171; font-weight: bold; }
+    #canvas-modal { display: none; position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,0.65); align-items: center; justify-content: center; padding: 16px; }
+    #canvas-modal.open { display: flex; }
+    .modal-card { background: #1e2229; border: 1px solid #3f4654; border-radius: 10px; padding: 14px; width: 100%; max-width: 320px; display: flex; flex-direction: column; gap: 10px; }
+    .modal-card h3 { margin: 0; font-size: 14px; }
+    .modal-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 12px; }
+    .modal-row input, .modal-row select { background: #14161a; color: #f1f5f9; border: 1px solid #3f4654; border-radius: 6px; padding: 6px; width: 130px; font-size: 12px; user-select: text; -webkit-user-select: text; }
   </style>
   <script>
     (function () {
       function showRuntimeError(message, source, line) {
         var el = document.getElementById('status');
         var loc = line ? ' (baris ' + line + ')' : '';
-        var text = 'ERROR: ' + message + loc;
         if (el) {
-          el.textContent = text;
+          el.textContent = 'ERROR: ' + message + loc;
           el.classList.add('error');
         }
       }
       window.addEventListener('error', function (e) {
         showRuntimeError(e.message || 'Unknown error', e.filename, e.lineno);
-      });
-      window.addEventListener('unhandledrejection', function (e) {
-        var reason = e.reason && e.reason.message ? e.reason.message : String(e.reason || 'Promise rejected');
-        showRuntimeError(reason, '', '');
       });
     })();
   </script>
@@ -42,39 +43,81 @@
 </head>
 <body>
   <header id="toolbar">
-    <button type="button" id="tool-pen" class="active">Pen Tool</button>
-    <button type="button" id="tool-select">Select / Move</button>
+    <button type="button" id="tool-pen" class="active">Pen</button>
+    <button type="button" id="tool-node">Node</button>
+    <button type="button" id="tool-select">Select</button>
+    <button type="button" id="toggle-multi">Multi: OFF</button>
     <button type="button" id="tool-pan">Pan</button>
-    <button type="button" id="toggle-grid" class="active">Snap Grid: ON</button>
-    <button type="button" id="close-path">Tutup Path</button>
-    <button type="button" id="finish-path">Selesaikan Path</button>
+    <button type="button" id="toggle-grid" class="active">Grid: ON</button>
+    <button type="button" id="close-path">Tutup</button>
+    <button type="button" id="finish-path">Lepas</button>
     <button type="button" id="duplicate-selected">Duplikat</button>
     <button type="button" id="delete-selected">Hapus</button>
+    <button type="button" id="bring-front">Depan</button>
+    <button type="button" id="send-back">Belakang</button>
     <label class="color-control">Fill <input type="color" id="fill-color" value="#3b82f6" /></label>
     <label class="color-control">Stroke <input type="color" id="stroke-color" value="#60a5fa" /></label>
     <button type="button" id="undo-btn" disabled>Undo</button>
     <button type="button" id="redo-btn" disabled>Redo</button>
-    <button type="button" id="zoom-in">Zoom +</button>
-    <button type="button" id="zoom-out">Zoom -</button>
+    <button type="button" id="zoom-fit">Fit</button>
     <button type="button" id="bool-unite">Union</button>
     <button type="button" id="bool-subtract">Subtract</button>
     <button type="button" id="bool-intersect">Intersect</button>
+    <button type="button" id="open-canvas-settings">Kanvas</button>
     <button type="button" id="export-svg">Export SVG</button>
-    <button type="button" id="clear-canvas">Bersihkan</button>
-    <div class="hint" id="status">Memuat aplikasi...</div>
+    <button type="button" id="clear-canvas">Reset</button>
+    <div class="hint" id="status">Memuat...</div>
   </header>
+
   <div id="viewport">
-    <svg id="canvas" viewBox="0 0 800 600">
+    <svg id="canvas" viewBox="-40 -40 880 680">
       <defs>
         <pattern id="grid-pattern" width="20" height="20" patternUnits="userSpaceOnUse">
-          <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#262c36" stroke-width="1" />
+          <path id="grid-pattern-path" d="M 20 0 L 0 0 0 20" fill="none" stroke="#262c36" stroke-width="1" />
         </pattern>
       </defs>
-      <rect id="grid-bg" x="-5000" y="-5000" width="12000" height="12000" fill="url(#grid-pattern)" />
+      <rect id="artboard-bg" x="0" y="0" width="800" height="600" fill="#181b20" stroke="#334155" stroke-width="2" />
+      <rect id="grid-bg" x="0" y="0" width="800" height="600" fill="url(#grid-pattern)" pointer-events="none" />
       <g id="drawing-layer"></g>
       <g id="overlay-layer"></g>
     </svg>
   </div>
+
+  <div id="canvas-modal">
+    <div class="modal-card">
+      <h3>Pengaturan Kanvas</h3>
+      <div class="modal-row">
+        <span>Preset</span>
+        <select id="canvas-preset">
+          <option value="800x600">800 x 600 (Default)</option>
+          <option value="1080x1080">1080 x 1080 (Square)</option>
+          <option value="1920x1080">1920 x 1080 (HD 16:9)</option>
+          <option value="1000x1000">1000 x 1000 (Logo Grid)</option>
+        </select>
+      </div>
+      <div class="modal-row">
+        <span>Lebar (px)</span>
+        <input type="number" id="canvas-width-input" value="800" min="100" max="5000" />
+      </div>
+      <div class="modal-row">
+        <span>Tinggi (px)</span>
+        <input type="number" id="canvas-height-input" value="600" min="100" max="5000" />
+      </div>
+      <div class="modal-row">
+        <span>Ukuran Grid</span>
+        <input type="number" id="grid-size-input" value="20" min="5" max="200" />
+      </div>
+      <div class="modal-row">
+        <span>Tampilkan Grid</span>
+        <input type="checkbox" id="show-grid-input" checked style="width:auto;" />
+      </div>
+      <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:4px;">
+        <button type="button" id="close-canvas-modal">Batal</button>
+        <button type="button" id="apply-canvas-settings" class="active">Terapkan</button>
+      </div>
+    </div>
+  </div>
+
   <script src="js/boolean-ops.js"></script>
   <script src="js/exporter.js"></script>
   <script src="js/app.js"></script>
