@@ -1,6 +1,6 @@
 (function () {
-  let paperReady = false;
-  let offscreenCanvas = null;
+  var paperReady = false;
+  var offscreenCanvas = null;
 
   function ensurePaper() {
     if (!window.paper) return false;
@@ -14,26 +14,39 @@
     return true;
   }
 
-  function normalizeClosedPathData(d) {
-    const trimmed = (d || '').trim();
-    if (!trimmed) return '';
-    if (/[zZ]\s*$/.test(trimmed)) return trimmed;
-    return trimmed + ' Z';
+  function importSvgElementToPaper(el) {
+    var clone = el.cloneNode(true);
+    var d = (clone.getAttribute('d') || '').trim();
+    if (d && !/[zZ]\s*$/.test(d)) {
+      clone.setAttribute('d', d + ' Z');
+    }
+    var wrapper = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    wrapper.appendChild(clone);
+    var imported = paper.project.importSVG(wrapper, { expandShapes: true, insert: true });
+    // Ambil item path / compound-path terdalam
+    var target = imported;
+    while (target && target.children && target.children.length === 1 && !(target instanceof paper.PathItem)) {
+      target = target.children[0];
+    }
+    if (target && target.children && target.children.length > 0 && !(target instanceof paper.PathItem)) {
+      target = target.children[0];
+    }
+    return target;
   }
 
   function getTargetPaths(drawingLayer) {
-    const selected = window.VectorApp && window.VectorApp.getSelectedPaths
+    var selected = window.VectorApp && window.VectorApp.getSelectedPaths
       ? window.VectorApp.getSelectedPaths()
       : [];
-    const validSelected = selected.filter(
-      (el) => el && el.isConnected && el.tagName && el.tagName.toLowerCase() === 'path'
-    );
+    var validSelected = selected.filter(function (el) {
+      return el && el.isConnected && el.tagName && el.tagName.toLowerCase() === 'path';
+    });
     if (validSelected.length >= 2) {
       return [validSelected[0], validSelected[1]];
     }
 
-    const allPaths = Array.from(drawingLayer.querySelectorAll('path[d]')).filter((el) => {
-      const d = el.getAttribute('d');
+    var allPaths = Array.from(drawingLayer.querySelectorAll('path[d]')).filter(function (el) {
+      var d = el.getAttribute('d');
       return d && d.trim().length > 0;
     });
 
@@ -42,13 +55,13 @@
   }
 
   function runBoolean(operation) {
-    const drawingLayer = document.getElementById('drawing-layer');
-    const statusEl = document.getElementById('status');
+    var drawingLayer = document.getElementById('drawing-layer');
+    var statusEl = document.getElementById('status');
     if (!drawingLayer) return;
 
-    const pair = getTargetPaths(drawingLayer);
+    var pair = getTargetPaths(drawingLayer);
     if (!pair) {
-      if (statusEl) statusEl.textContent = 'Butuh minimal 2 path di kanvas untuk operasi Boolean.';
+      if (statusEl) statusEl.textContent = 'Butuh minimal 2 objek untuk operasi Boolean.';
       return;
     }
 
@@ -57,23 +70,22 @@
       return;
     }
 
-    const el1 = pair[0];
-    const el2 = pair[1];
-    const d1 = normalizeClosedPathData(el1.getAttribute('d'));
-    const d2 = normalizeClosedPathData(el2.getAttribute('d'));
+    var el1 = pair[0];
+    var el2 = pair[1];
 
     paper.project.activeLayer.removeChildren();
 
-    const p1 = new paper.Path(d1);
-    const p2 = new paper.Path(d2);
-    p1.closed = true;
-    p2.closed = true;
+    var p1 = importSvgElementToPaper(el1);
+    var p2 = importSvgElementToPaper(el2);
 
-    let result = null;
+    if (!p1 || !p2 || typeof p1[operation] !== 'function') {
+      if (statusEl) statusEl.textContent = 'Objek tidak valid untuk operasi Boolean.';
+      return;
+    }
+
+    var result = null;
     try {
-      if (operation === 'unite') result = p1.unite(p2);
-      else if (operation === 'subtract') result = p1.subtract(p2);
-      else if (operation === 'intersect') result = p1.intersect(p2);
+      result = p1[operation](p2);
     } catch (err) {
       if (statusEl) statusEl.textContent = 'Error Boolean: ' + (err && err.message ? err.message : err);
       return;
@@ -84,11 +96,14 @@
       return;
     }
 
-    const newPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    var newPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     newPath.setAttribute('d', result.pathData);
-    newPath.setAttribute('fill', el1.getAttribute('fill') || 'rgba(59, 130, 246, 0.25)');
+    newPath.setAttribute('fill', el1.getAttribute('fill') || '#3b82f6');
+    newPath.setAttribute('fill-opacity', el1.getAttribute('fill-opacity') || '0.35');
     newPath.setAttribute('stroke', el1.getAttribute('stroke') || '#60a5fa');
     newPath.setAttribute('stroke-width', el1.getAttribute('stroke-width') || '2');
+    newPath.setAttribute('data-tx', '0');
+    newPath.setAttribute('data-ty', '0');
 
     el1.remove();
     el2.remove();
@@ -101,7 +116,7 @@
       window.VectorApp.recordHistory();
     }
 
-    if (statusEl) statusEl.textContent = 'Boolean (' + operation + ') berhasil diterapkan.';
+    if (statusEl) statusEl.textContent = 'Boolean (' + operation + ') berhasil.';
   }
 
   window.VectorBoolean = {
@@ -110,3 +125,4 @@
     intersect: function () { runBoolean('intersect'); }
   };
 })();
+      
